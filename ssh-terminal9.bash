@@ -32,6 +32,8 @@ _terminal9_ssh_resolve_terminal9() {
     if [[ ${TERMINAL9_NATIVE_PLUGIN_SUPPORTED:-} == 1 &&
             -n ${TERMINAL9_BIN:-} && -x $TERMINAL9_BIN ]]; then
         printf '%s\n' "$TERMINAL9_BIN"
+    elif [[ -x $HOME/CascadeProjects/terminal9-2.8.14/terminal9 ]]; then
+        printf '%s\n' "$HOME/CascadeProjects/terminal9-2.8.14/terminal9"
     elif [[ -x $HOME/CascadeProjects/terminal9-2.8.10/terminal9 ]]; then
         printf '%s\n' "$HOME/CascadeProjects/terminal9-2.8.10/terminal9"
     elif [[ -n ${TERMINAL9_BINARY:-} && -x $TERMINAL9_BINARY ]]; then
