@@ -3721,20 +3721,21 @@ def pane_leaf(pid):
             return h.read().strip().rsplit('/', 1)[-1]
     except OSError:
         return ''
-handoff = ''
-p = root
-for _ in range(16):
-    try:
-        with open('/proc/%d/stat' % p, 'rb') as h:
-            p = int(h.read().rsplit(b')', 1)[1].split()[1])
-    except (OSError, IndexError, ValueError):
-        break
-    if p <= 1:
-        break
-    leaf = pane_leaf(p)
-    if leaf.startswith('pane') and tag not in leaf:
-        handoff = leaf
-        break
+handoff = os.environ.get('TERMINAL9_PANE_HANDOFF', '')
+if not handoff:
+    p = root
+    for _ in range(16):
+        try:
+            with open('/proc/%d/stat' % p, 'rb') as h:
+                p = int(h.read().rsplit(b')', 1)[1].split()[1])
+        except (OSError, IndexError, ValueError):
+            break
+        if p <= 1:
+            break
+        leaf = pane_leaf(p)
+        if leaf.startswith('pane') and tag not in leaf:
+            handoff = leaf
+            break
 def foreign_pane(pid):
     leaf = pane_leaf(pid)
     if not leaf.startswith('pane') or tag in leaf:
@@ -3759,23 +3760,23 @@ def tree():
         todo += [c for c, pp in ppid.items() if pp == p]
     return seen
 import time
-for _ in range(8):
+for _ in range(20):
+    strays = [p for p in tree() if tag not in pane_leaf(p)]
     fds = array.array('i')
-    for p in tree():
+    for p in strays:
         try:
             fds.append(os.pidfd_open(p))
         except (OSError, AttributeError):
             pass
-    if not fds:
-        break
-    try:
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-        s.settimeout(3)
-        s.connect(mode)
-        s.sendmsg([b'join'], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, fds)])
-        s.close()
-    except OSError:
-        pass
+    if fds:
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            s.settimeout(3)
+            s.connect(mode)
+            s.sendmsg([b'join'], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, fds)])
+            s.close()
+        except OSError:
+            pass
     time.sleep(0.4)
 __ST_JOIN__
   )
@@ -3927,6 +3928,29 @@ static void spawn_control_shell(PluginInstance *in,
        window-plugin marker can only be blanked, not removed. The broker's
        plugin check requires a non-empty value, so "" unmarks the pane. */
     envv = g_environ_setenv(envv, "TERMINAL9_WINDOW_PLUGIN", "", TRUE);
+    /* The pane's join script cannot discover this window's starting pane
+       by walking PPIDs — the window daemonizes (ppid 1) — so export our
+       current cgroup leaf: it is the spawning pane the join must move our
+       whole process tree out of. */
+    {
+        g_autofree gchar *cg = nullptr;
+        if (g_file_get_contents("/proc/self/cgroup", &cg, nullptr, nullptr) &&
+            cg) {
+            g_strchomp(cg);
+            const gchar *leaf = strrchr(cg, '/');
+            leaf = leaf ? leaf + 1 : cg;
+            if (g_str_has_prefix(leaf, "pane"))
+                envv = g_environ_setenv(envv, "TERMINAL9_PANE_HANDOFF",
+                                        leaf, TRUE);
+        }
+    }
+    /* Self-owned: windows spawned from this pane chain under THIS window's
+       pid, not the window/pane it was launched from. */
+    {
+        char self_id[32];
+        snprintf(self_id, sizeof self_id, "%ld", (long)getpid());
+        envv = g_environ_setenv(envv, "TERM9_OWNER", self_id, TRUE);
+    }
     envv = g_environ_setenv(envv, "TERM",
                             cs.termtype.empty() ? "xterm-256color"
                                                 : cs.termtype.c_str(),
